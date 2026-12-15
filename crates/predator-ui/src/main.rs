@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod daemon;
 mod hotkey;
 mod osd;
 mod tray;
@@ -34,7 +35,13 @@ fn main() -> eframe::Result<()> {
         .with_env_filter("predator_ui=info,predator_service=info")
         .init();
 
-    let start_minimized = std::env::args().any(|a| a == "--minimized");
+    let start_daemon = std::env::args().any(|a| a == "--minimized" || a == "--daemon");
+    if start_daemon {
+        daemon::run_daemon();
+        return Ok(());
+    }
+
+    daemon::ensure_daemon_running();
 
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
@@ -51,7 +58,7 @@ fn main() -> eframe::Result<()> {
         Box::new(move |cc| {
             Ok(Box::new(PredatorApp::new_with_ctx(
                 Some(cc.egui_ctx.clone()),
-                start_minimized,
+                false,
             )))
         }),
     );

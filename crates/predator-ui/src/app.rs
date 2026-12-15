@@ -10,18 +10,16 @@ use predator_core::{
     ModeSwitchKey, PerformanceMode, PersistedConfig, RgbColor,
 };
 use predator_service::system_settings::{apply_boot_logo, restore_boot_logo, windows_idle_ms};
-use predator_service::wmi_acer::{
-    spawn_acer_generic_event_listener, spawn_apge_event_listener, ApgeHardwareEvent,
-};
+use predator_service::wmi_acer::ApgeHardwareEvent;
 use predator_service::{
     HardwareBackend, LiveWindowsBackend, ServiceDaemon, ServiceMode, StateSnapshot,
 };
 use tray_icon::menu::MenuEvent;
 use tray_icon::{MouseButton, TrayIconEvent};
 
-use crate::hotkey::{bring_main_window_to_front, spawn_predator_key_hook};
+use crate::hotkey::bring_main_window_to_front;
 use crate::osd::show_mode_osd;
-use crate::tray::{build_tray_state, TrayIdStrings, TrayState};
+use crate::tray::{TrayIdStrings, TrayState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NavTab {
@@ -240,20 +238,11 @@ impl PredatorApp {
             allow_close: false,
         }));
 
-        let tray = if spawn_workers {
-            build_tray_state().ok()
-        } else {
-            None
-        };
-
+        // Tray, hotkeys, APGeEvent, Fan Curve & 30s Backlight are owned by the lightweight `--daemon` process.
+        // Only spawn telemetry poller for live UI display.
         if spawn_workers {
-            let tray_ids = tray.as_ref().map(|t| t.id_strings.clone());
             let telemetry_rx = spawn_telemetry_poller();
-            let (apge_tx, apge_rx) = mpsc::channel();
-            let _ = spawn_apge_event_listener(apge_tx.clone());
-            let _ = spawn_acer_generic_event_listener(apge_tx.clone());
-            let _ = spawn_predator_key_hook(apge_tx);
-            spawn_coordinator_loop(shared.clone(), tray_ids, telemetry_rx, apge_rx, ctx);
+            spawn_coordinator_loop(shared.clone(), None, telemetry_rx, mpsc::channel().1, ctx);
         }
 
         let autostart_enabled = if spawn_workers {
@@ -265,7 +254,7 @@ impl PredatorApp {
         Self {
             active_tab: NavTab::Home,
             shared,
-            _tray: tray,
+            _tray: None,
             autostart_enabled,
             boot_logo_path: String::new(),
             hide_on_first_frame: start_minimized,
@@ -908,11 +897,6 @@ impl eframe::App for PredatorApp {
         let Ok(mut state) = shared.lock() else {
             return;
         };
-
-        if ctx.input(|i| i.viewport().close_requested()) && !state.allow_close {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-        }
 
         ctx.request_repaint_after(Duration::from_secs(1));
 
