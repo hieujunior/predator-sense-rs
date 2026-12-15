@@ -19,7 +19,7 @@ fn main() -> eframe::Result<()> {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([920.0, 620.0])
             .with_min_inner_size([720.0, 480.0])
-            .with_visible(!start_minimized)
+            .with_visible(true)
             .with_title("PredatorSense RS (PHN16-71)"),
         ..Default::default()
     };
@@ -27,6 +27,11 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "PredatorSense RS",
         options,
-        Box::new(|cc| Ok(Box::new(PredatorApp::new_with_ctx(Some(cc.egui_ctx.clone()))))),
+        Box::new(move |cc| {
+            Ok(Box::new(PredatorApp::new_with_ctx(
+                Some(cc.egui_ctx.clone()),
+                start_minimized,
+            )))
+        }),
     )
 }

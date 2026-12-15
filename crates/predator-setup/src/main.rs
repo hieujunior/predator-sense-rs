@@ -331,22 +331,20 @@ fn write_uninstall_registry(
 }
 
 fn register_autostart_task(ui_exe: &Path) -> anyhow::Result<()> {
-    let tr = format!("\"{}\" --minimized", ui_exe.display());
-    run_hidden(
-        "schtasks",
-        &[
-            "/Create",
-            "/TN",
-            "PredatorSenseRS",
-            "/TR",
-            &tr,
-            "/SC",
-            "ONLOGON",
-            "/RL",
-            "HIGHEST",
-            "/F",
-        ],
-    )
+    let dir = ui_exe
+        .parent()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| INSTALL_DIR.to_string());
+    let ps = format!(
+        "$a=New-ScheduledTaskAction -Execute '{}' -Argument '--minimized' -WorkingDirectory '{}'; \
+         $t=New-ScheduledTaskTrigger -AtLogOn; \
+         $s=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable; \
+         $p=New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest; \
+         Register-ScheduledTask -TaskName 'PredatorSenseRS' -Action $a -Trigger $t -Settings $s -Principal $p -Force | Out-Null",
+        ui_exe.display(),
+        dir
+    );
+    run_hidden("powershell", &["-NoProfile", "-Command", &ps])
 }
 
 fn run_hidden(program: &str, args: &[&str]) -> anyhow::Result<()> {

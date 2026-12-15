@@ -146,14 +146,15 @@ pub struct PredatorApp {
     _tray: Option<TrayState>,
     autostart_enabled: bool,
     boot_logo_path: String,
+    hide_on_first_frame: bool,
 }
 
 impl PredatorApp {
-    pub fn new_with_ctx(ctx: Option<egui::Context>) -> Self {
-        Self::init(true, ctx)
+    pub fn new_with_ctx(ctx: Option<egui::Context>, start_minimized: bool) -> Self {
+        Self::init(true, ctx, start_minimized)
     }
 
-    fn init(spawn_workers: bool, ctx: Option<egui::Context>) -> Self {
+    fn init(spawn_workers: bool, ctx: Option<egui::Context>, start_minimized: bool) -> Self {
         let live = LiveWindowsBackend::new();
         let config_path = PersistedConfig::default_path();
 
@@ -262,6 +263,7 @@ impl PredatorApp {
             _tray: tray,
             autostart_enabled,
             boot_logo_path: String::new(),
+            hide_on_first_frame: start_minimized,
         }
     }
 
@@ -828,24 +830,29 @@ fn is_autostart_enabled() -> bool {
 }
 
 fn set_autostart_task(enable: bool) -> Result<(), String> {
-    let mut cmd = std::process::Command::new("schtasks");
+    let mut cmd = std::process::Command::new("powershell");
     if enable {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let tr = format!("\"{}\" --minimized", exe.display());
-        cmd.args([
-            "/Create",
-            "/TN",
-            "PredatorSenseRS",
-            "/TR",
-            &tr,
-            "/SC",
-            "ONLOGON",
-            "/RL",
-            "HIGHEST",
-            "/F",
-        ]);
+        let dir = exe
+            .parent()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| r"C:\Program Files\PredatorSense RS".to_string());
+        let ps = format!(
+            "$a=New-ScheduledTaskAction -Execute '{}' -Argument '--minimized' -WorkingDirectory '{}'; \
+             $t=New-ScheduledTaskTrigger -AtLogOn; \
+             $s=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable; \
+             $p=New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest; \
+             Register-ScheduledTask -TaskName 'PredatorSenseRS' -Action $a -Trigger $t -Settings $s -Principal $p -Force | Out-Null",
+            exe.display(),
+            dir
+        );
+        cmd.args(["-NoProfile", "-Command", &ps]);
     } else {
-        cmd.args(["/Delete", "/TN", "PredatorSenseRS", "/F"]);
+        cmd.args([
+            "-NoProfile",
+            "-Command",
+            "Unregister-ScheduledTask -TaskName 'PredatorSenseRS' -Confirm:$false -ErrorAction SilentlyContinue",
+        ]);
     }
     #[cfg(windows)]
     {
@@ -877,6 +884,11 @@ fn spawn_telemetry_poller() -> mpsc::Receiver<HardwareTelemetry> {
 
 impl eframe::App for PredatorApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.hide_on_first_frame {
+            self.hide_on_first_frame = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+
         let shared = self.shared.clone();
         let Ok(mut state) = shared.lock() else {
             return;
@@ -924,7 +936,7 @@ mod tests {
 
     #[test]
     fn app_initializes_in_live_mode() {
-        let app = PredatorApp::init(false, None);
+        let app = PredatorApp::init(false, None, false);
         let st = app.shared.lock().expect("lock");
         assert_eq!(st.daemon.mode(), ServiceMode::Live);
     }
