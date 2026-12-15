@@ -178,6 +178,10 @@ impl PredatorApp {
         let mut daemon = ServiceDaemon::new(ServiceMode::Live, live);
 
         if loaded_persisted {
+            // Never silently overwrite BIOS MUX Switch from saved config on startup.
+            if let Ok(hw_mux) = LiveWindowsBackend::new().get_mux_discrete_only() {
+                draft.toggles.mux_discrete_only = hw_mux;
+            }
             match daemon.apply_snapshot(draft.clone()) {
                 Ok(()) => {
                     status_line = format!(

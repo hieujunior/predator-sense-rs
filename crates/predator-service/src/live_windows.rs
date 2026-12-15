@@ -272,10 +272,12 @@ impl HardwareBackend for LiveWindowsBackend {
     }
 
     fn set_toggles(&self, toggles: &SystemToggles) -> Result<(), ServiceError> {
-        exec_acer_gaming_method(
-            methods::SET_GAMING_MISC_SETTING,
-            pack_mux_setting(toggles.mux_discrete_only),
-        )?;
+        if self.get_mux_discrete_only().ok() != Some(toggles.mux_discrete_only) {
+            exec_acer_gaming_method(
+                methods::SET_GAMING_MISC_SETTING,
+                pack_mux_setting(toggles.mux_discrete_only),
+            )?;
+        }
         exec_acer_gaming_method(
             methods::SET_GAMING_MISC_SETTING,
             pack_boot_sound(toggles.boot_sound_enabled),
