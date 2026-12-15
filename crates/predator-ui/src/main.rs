@@ -8,7 +8,28 @@ mod tray;
 
 use app::PredatorApp;
 
+fn log_diagnostic(msg: &str) {
+    let dir = std::env::var("APPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::env::temp_dir())
+        .join("PredatorSenseRS");
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("predator-ui.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        use std::io::Write;
+        let _ = writeln!(f, "{msg}");
+    }
+}
+
 fn main() -> eframe::Result<()> {
+    std::panic::set_hook(Box::new(|info| {
+        log_diagnostic(&format!("PANIC: {info}"));
+    }));
+
     tracing_subscriber::fmt()
         .with_env_filter("predator_ui=info,predator_service=info")
         .init();
@@ -24,7 +45,7 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
 
-    eframe::run_native(
+    let res = eframe::run_native(
         "PredatorSense RS",
         options,
         Box::new(move |cc| {
@@ -33,5 +54,9 @@ fn main() -> eframe::Result<()> {
                 start_minimized,
             )))
         }),
-    )
+    );
+    if let Err(ref err) = res {
+        log_diagnostic(&format!("eframe error: {err}"));
+    }
+    res
 }
