@@ -21,7 +21,7 @@ base64 = "0.22"
 cipher = { version = "0.4", features = ["alloc", "block-padding"] }
 clap = { version = "4", features = ["derive"] }
 ecb = "0.1"
-eframe = "0.31"
+eframe = { version = "0.31", default-features = false, features = ["accesskit", "default_fonts", "wgpu"] }
 futures-util = "0.3"
 hex = "0.4"
 hmac = "0.12"
