@@ -11,6 +11,7 @@ bundle = []
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+eframe.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows.workspace = true

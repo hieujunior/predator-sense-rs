@@ -1,4 +1,5 @@
 //! Phase 1/2 lightweight native `egui`/`eframe` + `tray-icon` UI for Predator PHN16-71.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
 mod hotkey;
