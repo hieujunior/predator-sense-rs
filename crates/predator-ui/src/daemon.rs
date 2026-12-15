@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::mpsc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use predator_core::{
     interpolate_fan_curve, FanMode, ModeSwitchKey, PerformanceMode, PersistedConfig,
@@ -21,6 +21,7 @@ use crate::osd::show_mode_osd;
 use crate::tray::build_tray_state;
 
 const DAEMON_MUTEX_NAME: &str = "Local\\PredatorSenseRS_Daemon_Mutex";
+const WINDOW_MUTEX_NAME: &str = "Local\\PredatorSenseRS_Window_Mutex";
 
 /// Returns `true` if the background daemon is already running.
 #[cfg(windows)]
@@ -47,6 +48,32 @@ pub fn is_daemon_running() -> bool {
 #[cfg(not(windows))]
 pub fn is_daemon_running() -> bool {
     false
+}
+
+/// Acquires the single-instance mutex for the GUI window; returns `None` if a window is already open.
+#[cfg(windows)]
+pub fn acquire_window_mutex() -> Option<isize> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
+    use windows::Win32::System::Threading::CreateMutexW;
+
+    let name: Vec<u16> = WINDOW_MUTEX_NAME
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let h = CreateMutexW(None, true, PCWSTR(name.as_ptr())).ok()?;
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            let _ = CloseHandle(h);
+            return None;
+        }
+        Some(h.0 as isize)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn acquire_window_mutex() -> Option<isize> {
+    Some(1)
 }
 
 #[cfg(windows)]
@@ -185,6 +212,7 @@ pub fn run_daemon() {
     let mut last_curve_cpu: Option<u8> = None;
     let mut last_curve_gpu: Option<u8> = None;
     let mut kb_dimmed_by_idle = false;
+    let mut last_predator_key_at: Option<Instant> = None;
 
     loop {
         pump_win32_messages();
@@ -241,7 +269,14 @@ pub fn run_daemon() {
                     ModeSwitchKey::Disabled => {}
                 },
                 ApgeHardwareEvent::PredatorSenseKey => {
-                    open_or_focus_gui_window();
+                    let now = Instant::now();
+                    let debounced = last_predator_key_at
+                        .map(|t| now.duration_since(t) < Duration::from_millis(500))
+                        .unwrap_or(false);
+                    if !debounced {
+                        last_predator_key_at = Some(now);
+                        open_or_focus_gui_window();
+                    }
                 }
                 ApgeHardwareEvent::AcStatus(_) | ApgeHardwareEvent::BatteryBoost(_) => {}
             }

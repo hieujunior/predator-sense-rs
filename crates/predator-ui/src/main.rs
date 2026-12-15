@@ -41,6 +41,11 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
 
+    let Some(_window_mutex) = daemon::acquire_window_mutex() else {
+        hotkey::bring_main_window_to_front();
+        return Ok(());
+    };
+
     daemon::ensure_daemon_running();
 
     let options = eframe::NativeOptions {
