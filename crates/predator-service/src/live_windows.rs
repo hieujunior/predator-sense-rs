@@ -3,8 +3,8 @@
 //! Only used when `ServiceMode::Live` is explicitly selected.
 
 use predator_core::{
-    FanControlState, FanMode, HardwareTelemetry, LightingConfig, LightingEffect, PerformanceMode,
-    RgbColor, SystemToggles,
+    FanControlState, FanMode, GpuMuxMode, HardwareTelemetry, LightingConfig, LightingEffect,
+    PerformanceMode, RgbColor, SystemToggles,
 };
 
 use crate::nvapi::{apply_gpu_oc, validate_oc_offsets};
@@ -13,7 +13,7 @@ use crate::wmi_acer::{
     exec_acer_gaming_method, exec_acer_gaming_method_bytes, exec_acer_gaming_method_vec,
     exec_acer_generic_method, get_battery_charge_limit_80, methods, pack_boot_sound,
     pack_fan_speed, pack_gaming_led_enable_12, pack_gaming_led_enable_8, pack_kb_backlight_16,
-    pack_lcd_overdrive, pack_misc_setting, pack_mux_setting, pack_rgb_kb_zone,
+    pack_lcd_overdrive, pack_misc_setting, pack_mux_mode, pack_rgb_kb_zone,
     read_acpi_thermal_zone_c, set_battery_charge_limit_80, FAN_BEHAVIOR_AUTO_CPU_GPU1,
     FAN_BEHAVIOR_MANUAL_CPU_GPU1, FAN_ID_CPU, FAN_ID_GPU1,
 };
@@ -45,10 +45,15 @@ impl LiveWindowsBackend {
         exec_acer_gaming_method_vec(methods::GET_GAMING_KB_BACKLIGHT, 1)
     }
 
+    /// Reads 3-way GPU Display / MUX mode via `GetGamingMiscSetting(0x02)`.
+    pub fn get_gpu_mux_mode(&self) -> Result<GpuMuxMode, ServiceError> {
+        let out = exec_acer_gaming_method(methods::GET_GAMING_MISC_SETTING, 0x02)?;
+        Ok(GpuMuxMode::from_wmi_byte(((out >> 8) & 0xFF) as u8))
+    }
+
     /// Reads MUX switch status via `GetGamingMiscSetting(0x02)` (`byte 1 == 3` -> dGPU-only).
     pub fn get_mux_discrete_only(&self) -> Result<bool, ServiceError> {
-        let out = exec_acer_gaming_method(methods::GET_GAMING_MISC_SETTING, 0x02)?;
-        Ok(((out >> 8) & 0xFF) == 3)
+        Ok(self.get_gpu_mux_mode()? == GpuMuxMode::DiscreteOnly)
     }
 
     /// Reads misc feature capability bitmask via `GetGamingMiscSetting(0x0A)`.
@@ -100,7 +105,8 @@ impl LiveWindowsBackend {
             }
         }
 
-        let mux_discrete_only = self.get_mux_discrete_only().unwrap_or(false);
+        let gpu_mux_mode = self.get_gpu_mux_mode().unwrap_or(GpuMuxMode::Optimus);
+        let mux_discrete_only = gpu_mux_mode == GpuMuxMode::DiscreteOnly;
         let boot_sound_enabled = self.get_boot_sound_enabled().unwrap_or(true);
         let sticky_keys = get_sticky_keys().unwrap_or(false);
         let battery_charge_limit_80 = get_battery_charge_limit_80().unwrap_or(false);
@@ -116,6 +122,7 @@ impl LiveWindowsBackend {
             lighting,
             toggles: SystemToggles {
                 mux_discrete_only,
+                gpu_mux_mode: Some(gpu_mux_mode),
                 boot_sound_enabled,
                 sticky_keys,
                 battery_charge_limit_80,
@@ -272,10 +279,11 @@ impl HardwareBackend for LiveWindowsBackend {
     }
 
     fn set_toggles(&self, toggles: &SystemToggles) -> Result<(), ServiceError> {
-        if self.get_mux_discrete_only().ok() != Some(toggles.mux_discrete_only) {
+        let target_mux = toggles.effective_mux_mode();
+        if self.get_gpu_mux_mode().ok() != Some(target_mux) {
             exec_acer_gaming_method(
                 methods::SET_GAMING_MISC_SETTING,
-                pack_mux_setting(toggles.mux_discrete_only),
+                pack_mux_mode(target_mux),
             )?;
         }
         exec_acer_gaming_method(

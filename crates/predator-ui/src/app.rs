@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use eframe::egui;
 use predator_core::{
-    interpolate_fan_curve, BluelightMode, FanMode, HardwareTelemetry, LightingEffect,
+    interpolate_fan_curve, BluelightMode, FanMode, GpuMuxMode, HardwareTelemetry, LightingEffect,
     ModeSwitchKey, PerformanceMode, PersistedConfig, RgbColor,
 };
 use predator_service::system_settings::{apply_boot_logo, restore_boot_logo, windows_idle_ms};
@@ -179,8 +179,9 @@ impl PredatorApp {
 
         if loaded_persisted {
             // Never silently overwrite BIOS MUX Switch from saved config on startup.
-            if let Ok(hw_mux) = LiveWindowsBackend::new().get_mux_discrete_only() {
-                draft.toggles.mux_discrete_only = hw_mux;
+            if let Ok(hw_mux) = LiveWindowsBackend::new().get_gpu_mux_mode() {
+                draft.toggles.gpu_mux_mode = Some(hw_mux);
+                draft.toggles.mux_discrete_only = hw_mux == GpuMuxMode::DiscreteOnly;
             }
             match daemon.apply_snapshot(draft.clone()) {
                 Ok(()) => {
@@ -654,13 +655,23 @@ impl PredatorApp {
 
         ui.add_space(4.0);
         ui.group(|ui| {
-            ui.label(egui::RichText::new("System").strong());
-            changed |= ui
-                .checkbox(
-                    &mut state.draft.toggles.mux_discrete_only,
-                    "MUX Switch (Discrete GPU Only — requires reboot)",
-                )
-                .changed();
+            ui.label(
+                egui::RichText::new("System & Display Mode (MUX Switch — requires reboot)")
+                    .strong(),
+            );
+            let mut cur_mux = state.draft.toggles.effective_mux_mode();
+            ui.horizontal(|ui| {
+                for mode in GpuMuxMode::ALL {
+                    if ui
+                        .selectable_value(&mut cur_mux, mode, mode.as_str())
+                        .clicked()
+                    {
+                        state.draft.toggles.gpu_mux_mode = Some(mode);
+                        state.draft.toggles.mux_discrete_only = mode == GpuMuxMode::DiscreteOnly;
+                        changed = true;
+                    }
+                }
+            });
 
             if ui
                 .checkbox(

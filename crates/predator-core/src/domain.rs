@@ -301,11 +301,47 @@ impl BluelightMode {
     }
 }
 
+/// GPU Display / MUX Switch mode (`SetGamingMiscSetting` sub-command `0x02`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[repr(u8)]
+pub enum GpuMuxMode {
+    /// Automatic Select (NVIDIA Advanced Optimus / DDS, WMI value `1`).
+    AutomaticSelect = 1,
+    /// Optimus / Hybrid Graphics (`2`).
+    #[default]
+    Optimus = 2,
+    /// Discrete NVIDIA GPU Only (`3`).
+    DiscreteOnly = 3,
+}
+
+impl GpuMuxMode {
+    pub const ALL: [Self; 3] = [Self::AutomaticSelect, Self::Optimus, Self::DiscreteOnly];
+
+    pub fn from_wmi_byte(b: u8) -> Self {
+        match b {
+            1 => Self::AutomaticSelect,
+            3 => Self::DiscreteOnly,
+            _ => Self::Optimus,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AutomaticSelect => "Automatic Select",
+            Self::Optimus => "Optimus",
+            Self::DiscreteOnly => "Discrete GPU Only",
+        }
+    }
+}
+
 /// Hardware/OS feature toggles for PHN16-71.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SystemToggles {
     /// Discrete GPU only (MUX switch `GPU_MODE`) vs MSHybrid.
     pub mux_discrete_only: bool,
+    /// Explicit 3-way GPU Display / MUX mode (`AutomaticSelect`, `Optimus`, `DiscreteOnly`).
+    #[serde(default)]
+    pub gpu_mux_mode: Option<GpuMuxMode>,
     /// AC/DC mode / power behavior toggle.
     pub acdc_mode: bool,
     /// Boot animation & sound enabled (`BOOT_SOUND`).
@@ -337,10 +373,21 @@ fn default_usb_charge_threshold() -> u8 {
     20
 }
 
+impl SystemToggles {
+    pub fn effective_mux_mode(&self) -> GpuMuxMode {
+        self.gpu_mux_mode.unwrap_or(if self.mux_discrete_only {
+            GpuMuxMode::DiscreteOnly
+        } else {
+            GpuMuxMode::Optimus
+        })
+    }
+}
+
 impl Default for SystemToggles {
     fn default() -> Self {
         Self {
             mux_discrete_only: false,
+            gpu_mux_mode: None,
             acdc_mode: true,
             boot_sound_enabled: true,
             usb_power_off_charging: false,

@@ -45,10 +45,16 @@ pub fn pack_gaming_profile(mode: u8) -> u64 {
     ((mode as u64) << 24) | 0x02
 }
 
-/// Packs `SetGamingMiscSetting` for `MUX Switch` (`sub_cmd = 0x02`, `3` = dGPU-only, `2` = Hybrid/Optimus, `#47`/`#48`).
+/// Packs `SetGamingMiscSetting` for `MUX Switch` (`sub_cmd = 0x02`, `1` = Automatic Select,
+/// `2` = Optimus, `3` = Discrete GPU Only, `#47`/`#48`).
 pub fn pack_mux_setting(discrete_only: bool) -> u64 {
     let val = if discrete_only { 3u64 } else { 2u64 };
     (val << 8) | 0x02
+}
+
+/// Packs `SetGamingMiscSetting` for 3-way `GpuMuxMode` (`sub_cmd = 0x02`).
+pub fn pack_mux_mode(mode: predator_core::GpuMuxMode) -> u64 {
+    ((mode as u64) << 8) | 0x02
 }
 
 /// Packs `SetGamingMiscSetting` for `BOOT_SOUND` (`sub_cmd = 0x06`, `1` = enabled, `0` = disabled, `#57`).
