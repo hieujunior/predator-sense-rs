@@ -1,0 +1,16 @@
+[package]
+name = "predator-setup"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+bundle = []
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true

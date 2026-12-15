@@ -1,0 +1,3 @@
+{"name":"encode-operating-mode","args":["encode-acer","--packet-id","100","--json","{\"Function\":\"OPERATING_MODE\",\"Parameter\":{\"mode\":4}}"]}
+{"name":"challenge-key-phn16-71","args":["challenge-key","--product","Predator PHN16-71","--hour","14","--day","15"]}
+{"name":"service-status-dryrun","args":["service-status"]}
