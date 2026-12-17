@@ -274,16 +274,8 @@ impl HardwareBackend for LiveWindowsBackend {
             }
         }
 
-        // Step 2a: Set per-zone RGB via SetGamingRgbKb (u64 + 30ms sleep)
-        for (idx, zone) in lighting.zones.iter().enumerate() {
-            let mask = 1u8 << idx;
-            let packed = pack_rgb_kb_zone(mask, zone.r, zone.g, zone.b);
-            if let Err(err) = exec_acer_gaming_method(methods::SET_GAMING_RGB_KB, packed) {
-                tracing::warn!("SetGamingRgbKb zone {} skipped/unsupported: {err}", idx + 1);
-            }
-        }
-
-        // Step 2b: Apply mode/speed/brightness/direction/color via SetGamingKBBacklight (16 bytes)
+        // Step 2a: Apply mode/speed/brightness/direction/color via SetGamingKBBacklight (16 bytes)
+        // BEFORE per-zone SetGamingRgbKb so Static/software modes are not overwritten by z0.
         let brightness_pct = lighting.brightness.min(5) * 20;
         let z0 = lighting.zones[0];
         let payload = pack_kb_backlight_16(
@@ -296,6 +288,17 @@ impl HardwareBackend for LiveWindowsBackend {
             z0.b,
         );
         exec_acer_gaming_method_bytes(methods::SET_GAMING_KB_BACKLIGHT, &payload)?;
+
+        // Step 2b: Set per-zone RGB via SetGamingRgbKb (u64 + 30ms sleep) for Static/software modes
+        if lighting.effect == LightingEffect::Static || lighting.effect.is_software_driven() {
+            for (idx, zone) in lighting.zones.iter().enumerate() {
+                let mask = 1u8 << idx;
+                let packed = pack_rgb_kb_zone(mask, zone.r, zone.g, zone.b);
+                if let Err(err) = exec_acer_gaming_method(methods::SET_GAMING_RGB_KB, packed) {
+                    tracing::warn!("SetGamingRgbKb zone {} skipped/unsupported: {err}", idx + 1);
+                }
+            }
+        }
         Ok(())
     }
 

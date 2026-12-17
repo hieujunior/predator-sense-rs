@@ -234,6 +234,8 @@ pub fn run_daemon() {
                 if last_cfg_mtime != Some(mtime) {
                     last_cfg_mtime = Some(mtime);
                     if let Ok(cfg) = PersistedConfig::load_from_file(&config_path) {
+                        let effect_changed = cfg.lighting.effect != snap.lighting.effect
+                            || cfg.lighting.brightness != snap.lighting.brightness;
                         snap = StateSnapshot {
                             performance_mode: cfg.performance_mode,
                             fan_control: cfg.fan_control,
@@ -247,6 +249,9 @@ pub fn run_daemon() {
                         last_curve_cpu = None;
                         last_curve_gpu = None;
                         prev_soft_zones = None;
+                        if effect_changed && snap.lighting.effect.is_software_driven() {
+                            let _ = LiveWindowsBackend::new().set_lighting(&snap.lighting);
+                        }
                     }
                 }
             }
@@ -376,9 +381,17 @@ pub fn run_daemon() {
                 _ => snap.lighting.zones,
             };
 
-            if LiveWindowsBackend::new()
-                .set_rgb_zones_fast(prev_soft_zones, next_zones)
-                .is_ok()
+            let changed_enough = match prev_soft_zones {
+                None => true,
+                Some(prev) => prev.iter().zip(next_zones.iter()).any(|(a, b)| {
+                    a.r.abs_diff(b.r) >= 4 || a.g.abs_diff(b.g) >= 4 || a.b.abs_diff(b.b) >= 4
+                }),
+            };
+
+            if changed_enough
+                && LiveWindowsBackend::new()
+                    .set_rgb_zones_fast(prev_soft_zones, next_zones)
+                    .is_ok()
             {
                 prev_soft_zones = Some(next_zones);
             }
