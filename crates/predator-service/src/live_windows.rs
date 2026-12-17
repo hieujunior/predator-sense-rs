@@ -180,26 +180,26 @@ pub fn query_nvidia_smi() -> Option<(f32, u32, f32)> {
 
 fn effect_to_kb_mode(effect: LightingEffect) -> u8 {
     match effect {
-        LightingEffect::Static => 1,
-        LightingEffect::Breathing => 2,
-        LightingEffect::Neon => 3,
-        LightingEffect::Wave => 4,
-        LightingEffect::Zoom => 6,
-        LightingEffect::Meteor => 7,
-        LightingEffect::Ripple => 8,
-        // All software-driven effects keep EC in Static (1) and animate via SetGamingRgbKb
-        _ => 1,
+        LightingEffect::Static => 0,
+        LightingEffect::Breathing => 1,
+        LightingEffect::Neon => 2,
+        LightingEffect::Wave => 3,
+        LightingEffect::Zoom => 5,
+        LightingEffect::Meteor => 6,
+        LightingEffect::Ripple => 7,
+        // All software-driven effects keep EC in Static (0) and animate via SetGamingRgbKb
+        _ => 0,
     }
 }
 
 fn kb_mode_to_effect(mode: u8) -> LightingEffect {
     match mode {
-        2 => LightingEffect::Breathing,
-        3 => LightingEffect::Neon,
-        4 => LightingEffect::Wave,
-        6 => LightingEffect::Zoom,
-        7 => LightingEffect::Meteor,
-        8 => LightingEffect::Ripple,
+        1 => LightingEffect::Breathing,
+        2 => LightingEffect::Neon,
+        3 => LightingEffect::Wave,
+        5 => LightingEffect::Zoom,
+        6 => LightingEffect::Meteor,
+        7 => LightingEffect::Ripple,
         _ => LightingEffect::Static,
     }
 }
@@ -276,17 +276,23 @@ impl HardwareBackend for LiveWindowsBackend {
 
         // Step 2a: Apply mode/speed/brightness/direction/color via SetGamingKBBacklight (16 bytes)
         // BEFORE per-zone SetGamingRgbKb so Static/software modes are not overwritten by z0.
+        // Per AcerECKeyboardController.dll (0x56c7..0x56ec), Static (mode 0) passes speed=0, dir=0, rgb=0.
         let brightness_pct = lighting.brightness.min(5) * 20;
+        let mode = effect_to_kb_mode(lighting.effect);
         let z0 = lighting.zones[0];
-        let payload = pack_kb_backlight_16(
-            effect_to_kb_mode(lighting.effect),
-            lighting.speed,
-            brightness_pct,
-            lighting.direction,
-            z0.r,
-            z0.g,
-            z0.b,
-        );
+        let payload = if mode == 0 {
+            pack_kb_backlight_16(0, 0, brightness_pct, 0, 0, 0, 0)
+        } else {
+            pack_kb_backlight_16(
+                mode,
+                lighting.speed,
+                brightness_pct,
+                lighting.direction,
+                z0.r,
+                z0.g,
+                z0.b,
+            )
+        };
         exec_acer_gaming_method_bytes(methods::SET_GAMING_KB_BACKLIGHT, &payload)?;
 
         // Step 2b: Set per-zone RGB via SetGamingRgbKb (u64 + 30ms sleep) for Static/software modes
