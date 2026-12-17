@@ -530,6 +530,71 @@ pub fn read_acpi_thermal_zone_c() -> Option<f32> {
         let temp = (|| -> Option<f32> {
             let locator: IWbemLocator =
                 CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER).ok()?;
+            // 1. Prefer `ROOT\CIMV2` `Win32_PerfFormattedData_Counters_ThermalZoneInformation` (`\_TZ.TZ01`),
+            //    because `TZ00` on PHN16-71 often reports a static 98.0°C dummy value.
+            if let Ok(cimv2) = locator.ConnectServer(
+                &BSTR::from("ROOT\\CIMV2"),
+                &BSTR::new(),
+                &BSTR::new(),
+                &BSTR::new(),
+                0,
+                &BSTR::new(),
+                None,
+            ) {
+                let _ = CoSetProxyBlanket(
+                    &cimv2,
+                    10,
+                    0,
+                    None,
+                    RPC_C_AUTHN_LEVEL_CALL,
+                    RPC_C_IMP_LEVEL_IMPERSONATE,
+                    None,
+                    EOAC_NONE,
+                );
+                if let Ok(en) = cimv2.ExecQuery(
+                    &BSTR::from("WQL"),
+                    &BSTR::from(
+                        "SELECT Name, HighPrecisionTemperature FROM Win32_PerfFormattedData_Counters_ThermalZoneInformation",
+                    ),
+                    WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
+                    None,
+                ) {
+                    let mut best: Option<f32> = None;
+                    let mut objs = [const { None }; 8];
+                    let mut returned = 0u32;
+                    if en.Next(WBEM_INFINITE, &mut objs, &mut returned).ok().is_ok() {
+                        for obj in objs.into_iter().take(returned as usize).flatten() {
+                            let mut var = VARIANT::default();
+                            if obj
+                                .Get(&BSTR::from("HighPrecisionTemperature"), 0, &mut var, None, None)
+                                .is_ok()
+                            {
+                                if let Ok(raw) = u32::try_from(&var) {
+                                    if raw > 2732 && raw < 3882 {
+                                        let c = (raw as f32 - 2732.0) / 10.0;
+                                        let mut name_var = VARIANT::default();
+                                        let is_tz01 = obj
+                                            .Get(&BSTR::from("Name"), 0, &mut name_var, None, None)
+                                            .is_ok()
+                                            && BSTR::try_from(&name_var)
+                                                .map(|s| s.to_string().contains("TZ01"))
+                                                .unwrap_or(false);
+                                        if is_tz01 {
+                                            return Some(c);
+                                        }
+                                        best = Some(c);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if best.is_some() {
+                        return best;
+                    }
+                }
+            }
+
+            // 2. Fallback to `ROOT\WMI` `MSAcpi_ThermalZoneTemperature` (iterating all zones).
             let services: IWbemServices = locator
                 .ConnectServer(
                     &BSTR::from("ROOT\\WMI"),
@@ -561,19 +626,24 @@ pub fn read_acpi_thermal_zone_c() -> Option<f32> {
                     None,
                 )
                 .ok()?;
-            let mut objs = [None; 1];
+            let mut objs = [const { None }; 8];
             let mut returned = 0u32;
             enumerator.Next(WBEM_INFINITE, &mut objs, &mut returned).ok().ok()?;
-            let inst = objs[0].as_ref()?;
-            let mut var = VARIANT::default();
-            inst.Get(&BSTR::from("CurrentTemperature"), 0, &mut var, None, None)
-                .ok()?;
-            let raw = u32::try_from(&var).ok()?;
-            if raw > 2732 {
-                Some((raw as f32 - 2732.0) / 10.0)
-            } else {
-                None
+            let mut temps = Vec::new();
+            for inst in objs.into_iter().take(returned as usize).flatten() {
+                let mut var = VARIANT::default();
+                if inst
+                    .Get(&BSTR::from("CurrentTemperature"), 0, &mut var, None, None)
+                    .is_ok()
+                {
+                    if let Ok(raw) = u32::try_from(&var) {
+                        if raw > 2732 && raw < 3882 {
+                            temps.push((raw as f32 - 2732.0) / 10.0);
+                        }
+                    }
+                }
             }
+            temps.into_iter().min_by(|a, b| a.total_cmp(b))
         })();
         if should_uninit {
             CoUninitialize();
