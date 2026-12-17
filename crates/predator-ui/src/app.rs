@@ -39,15 +39,20 @@ struct SharedState {
     last_curve_gpu_duty: Option<u8>,
     kb_dimmed_by_idle: bool,
     config_path: PathBuf,
+    last_cfg_mtime: Option<std::time::SystemTime>,
     admin_warning: Option<String>,
     status_line: String,
     allow_close: bool,
 }
 
 impl SharedState {
-    fn persist_current(&self) {
+    fn persist_current(&mut self) {
         if let Err(err) = save_persisted(&self.config_path, &self.draft, self.mode_switch_key) {
             tracing::warn!("Failed to save config {}: {err}", self.config_path.display());
+        } else {
+            self.last_cfg_mtime = std::fs::metadata(&self.config_path)
+                .and_then(|m| m.modified())
+                .ok();
         }
     }
 
@@ -223,6 +228,10 @@ impl PredatorApp {
             draft.performance_mode
         };
 
+        let last_cfg_mtime = std::fs::metadata(&config_path)
+            .and_then(|m| m.modified())
+            .ok();
+
         let shared = Arc::new(Mutex::new(SharedState {
             daemon,
             draft,
@@ -233,6 +242,7 @@ impl PredatorApp {
             last_curve_gpu_duty: None,
             kb_dimmed_by_idle: false,
             config_path,
+            last_cfg_mtime,
             admin_warning,
             status_line,
             allow_close: false,
@@ -767,6 +777,33 @@ fn spawn_coordinator_loop(
             let Ok(mut st) = shared.lock() else {
                 continue;
             };
+
+            if let Ok(meta) = std::fs::metadata(&st.config_path) {
+                if let Ok(mtime) = meta.modified() {
+                    if st.last_cfg_mtime != Some(mtime) {
+                        st.last_cfg_mtime = Some(mtime);
+                        if let Ok(cfg) = PersistedConfig::load_from_file(&st.config_path) {
+                            st.draft = StateSnapshot {
+                                performance_mode: cfg.performance_mode,
+                                fan_control: cfg.fan_control,
+                                lighting: cfg.lighting,
+                                toggles: cfg.toggles,
+                            };
+                            st.mode_switch_key = cfg.mode_switch_key;
+                            if st.draft.performance_mode != PerformanceMode::Turbo {
+                                st.pre_turbo_mode = st.draft.performance_mode;
+                            }
+                            st.status_line = format!(
+                                "Synced: {:?} | Fan: {:?}",
+                                st.draft.performance_mode, st.draft.fan_control.mode
+                            );
+                            if let Some(c) = &ctx {
+                                c.request_repaint();
+                            }
+                        }
+                    }
+                }
+            }
 
             while let Ok(ev) = apge_rx.try_recv() {
                 if st.handle_apge_event(ev, ctx.as_ref()) {
