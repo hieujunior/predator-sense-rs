@@ -169,22 +169,45 @@ impl PredatorApp {
 
         if loaded_persisted {
             // Never silently overwrite BIOS MUX Switch from saved config on startup.
-            if let Ok(hw_mux) = LiveWindowsBackend::new().get_gpu_mux_mode() {
-                draft.toggles.gpu_mux_mode = Some(hw_mux);
-                draft.toggles.mux_discrete_only = hw_mux == GpuMuxMode::DiscreteOnly;
-            }
-            match daemon.apply_snapshot(draft.clone()) {
-                Ok(()) => {
-                    status_line = format!(
-                        "Loaded saved config: {:?} | Fan: {:?}",
-                        draft.performance_mode, draft.fan_control.mode
-                    );
+            let wmi_ok = match LiveWindowsBackend::new().get_gpu_mux_mode() {
+                Ok(hw_mux) => {
+                    draft.toggles.gpu_mux_mode = Some(hw_mux);
+                    draft.toggles.mux_discrete_only = hw_mux == GpuMuxMode::DiscreteOnly;
+                    true
                 }
                 Err(err) => {
                     admin_warning = Some(format!(
                         "Run as Administrator for live hardware control ({err})"
                     ));
-                    status_line = "WMI unavailable — run as Administrator".to_string();
+                    false
+                }
+            };
+
+            // If `--daemon` is already running, it owns the live hardware state — skip
+            // `apply_snapshot` so opening the GUI via PredatorSense key never flashes the keyboard.
+            if spawn_workers && crate::daemon::is_daemon_running() {
+                status_line = if wmi_ok {
+                    format!(
+                        "Ready: {:?} | Fan: {:?}",
+                        draft.performance_mode, draft.fan_control.mode
+                    )
+                } else {
+                    "WMI unavailable — run as Administrator".to_string()
+                };
+            } else {
+                match daemon.apply_snapshot(draft.clone()) {
+                    Ok(()) => {
+                        status_line = format!(
+                            "Loaded saved config: {:?} | Fan: {:?}",
+                            draft.performance_mode, draft.fan_control.mode
+                        );
+                    }
+                    Err(err) => {
+                        admin_warning = Some(format!(
+                            "Run as Administrator for live hardware control ({err})"
+                        ));
+                        status_line = "WMI unavailable — run as Administrator".to_string();
+                    }
                 }
             }
         } else {
