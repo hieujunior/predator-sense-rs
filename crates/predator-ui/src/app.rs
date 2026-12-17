@@ -549,6 +549,20 @@ impl PredatorApp {
         changed |= ui
             .add(egui::Slider::new(&mut state.draft.lighting.speed, 1..=9).text("Speed"))
             .changed();
+        if matches!(
+            state.draft.lighting.effect,
+            LightingEffect::Wave | LightingEffect::GradientWave
+        ) {
+            ui.horizontal(|ui| {
+                ui.label("Direction:");
+                changed |= ui
+                    .selectable_value(&mut state.draft.lighting.direction, 1, "Left -> Right")
+                    .changed();
+                changed |= ui
+                    .selectable_value(&mut state.draft.lighting.direction, 2, "Right -> Left")
+                    .changed();
+            });
+        }
 
         ui.separator();
         ui.horizontal(|ui| {

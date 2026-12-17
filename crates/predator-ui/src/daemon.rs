@@ -374,7 +374,12 @@ pub fn run_daemon() {
                 }
                 LightingEffect::Fire => fire_zones(rgb_tick),
                 LightingEffect::GradientWave => {
-                    gradient_wave_zones(rgb_phase * 0.5, &snap.lighting.zones)
+                    let phase = if snap.lighting.direction == 2 {
+                        -rgb_phase * 0.5
+                    } else {
+                        rgb_phase * 0.5
+                    };
+                    gradient_wave_zones(phase, &snap.lighting.zones)
                 }
                 LightingEffect::Ambilight => sample_screen_ambilight_zones()
                     .unwrap_or(snap.lighting.zones),
