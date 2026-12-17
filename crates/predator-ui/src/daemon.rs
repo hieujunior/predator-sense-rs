@@ -6,7 +6,12 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 
 use predator_core::{
-    interpolate_fan_curve, FanMode, ModeSwitchKey, PerformanceMode, PersistedConfig,
+    interpolate_fan_curve, FanMode, LightingEffect, ModeSwitchKey, PerformanceMode,
+    PersistedConfig, RgbColor,
+};
+use predator_service::rgb_effects::{
+    audio_visualizer_zones, fire_zones, gradient_wave_zones, knight_rider_zones, mode_sync_zones,
+    sample_screen_ambilight_zones, thermal_reactive_zones, AudioPeakMeter,
 };
 use predator_service::system_settings::windows_idle_ms;
 use predator_service::wmi_acer::{
@@ -213,6 +218,12 @@ pub fn run_daemon() {
     let mut last_curve_gpu: Option<u8> = None;
     let mut kb_dimmed_by_idle = false;
     let mut last_predator_key_at: Option<Instant> = None;
+    let mut last_cpu_temp_c: f32 = 50.0;
+    let mut last_gpu_temp_c: f32 = 45.0;
+    let mut rgb_tick: u64 = 0;
+    let mut rgb_phase: f32 = 0.0;
+    let mut prev_soft_zones: Option<[RgbColor; 4]> = None;
+    let mut audio_meter: Option<AudioPeakMeter> = None;
 
     loop {
         pump_win32_messages();
@@ -235,6 +246,7 @@ pub fn run_daemon() {
                         }
                         last_curve_cpu = None;
                         last_curve_gpu = None;
+                        prev_soft_zones = None;
                     }
                 }
             }
@@ -283,6 +295,8 @@ pub fn run_daemon() {
         }
 
         while let Ok(sample) = telem_rx.try_recv() {
+            last_cpu_temp_c = sample.cpu_temp_c;
+            last_gpu_temp_c = sample.gpu_temp_c;
             if snap.fan_control.mode == FanMode::Custom && snap.fan_control.use_curve {
                 let target_cpu =
                     interpolate_fan_curve(&snap.fan_control.cpu_curve, sample.cpu_temp_c);
@@ -319,6 +333,52 @@ pub fn run_daemon() {
         } else if kb_dimmed_by_idle {
             let _ = LiveWindowsBackend::new().set_lighting(&snap.lighting);
             kb_dimmed_by_idle = false;
+        }
+
+        // Software-driven 4-zone RGB effects (Thermal, Audio, ModeSync, KnightRider, Fire, GradientWave, Ambilight)
+        if !kb_dimmed_by_idle && snap.lighting.effect.is_software_driven() && snap.lighting.brightness > 0 {
+            if snap.lighting.effect == LightingEffect::AudioVisualizer {
+                if audio_meter.is_none() {
+                    audio_meter = AudioPeakMeter::new();
+                }
+            } else {
+                audio_meter = None;
+            }
+
+            let speed_step = (snap.lighting.speed.clamp(1, 9) as f32) * 0.015;
+            rgb_phase = (rgb_phase + speed_step) % 2.0;
+            rgb_tick = rgb_tick.wrapping_add(1);
+
+            let next_zones = match snap.lighting.effect {
+                LightingEffect::ThermalReactive => {
+                    thermal_reactive_zones(last_cpu_temp_c, last_gpu_temp_c)
+                }
+                LightingEffect::AudioVisualizer => {
+                    let peak = audio_meter.as_ref().map(|m| m.peak_value()).unwrap_or(0.0);
+                    audio_visualizer_zones(peak, snap.lighting.zones[0])
+                }
+                LightingEffect::ModeSync => mode_sync_zones(snap.performance_mode),
+                LightingEffect::KnightRider => {
+                    knight_rider_zones(rgb_phase, snap.lighting.zones[0])
+                }
+                LightingEffect::Fire => fire_zones(rgb_tick),
+                LightingEffect::GradientWave => {
+                    gradient_wave_zones(rgb_phase * 0.5, &snap.lighting.zones)
+                }
+                LightingEffect::Ambilight => sample_screen_ambilight_zones()
+                    .unwrap_or(snap.lighting.zones),
+                _ => snap.lighting.zones,
+            };
+
+            if LiveWindowsBackend::new()
+                .set_rgb_zones_fast(prev_soft_zones, next_zones)
+                .is_ok()
+            {
+                prev_soft_zones = Some(next_zones);
+            }
+        } else {
+            prev_soft_zones = None;
+            audio_meter = None;
         }
 
         while let Ok(ev) = TrayIconEvent::receiver().try_recv() {

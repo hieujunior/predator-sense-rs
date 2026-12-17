@@ -197,10 +197,24 @@ pub enum LightingEffect {
     Zoom,
     Meteor,
     Ripple,
+    /// Software-driven: CPU (zones 1-2) & GPU (zones 3-4) temperature gradient.
+    ThermalReactive,
+    /// Software-driven: Windows audio peak visualizer.
+    AudioVisualizer,
+    /// Software-driven: syncs keyboard color to PerformanceMode.
+    ModeSync,
+    /// Software-driven: Knight Rider scanning pulse across 4 zones.
+    KnightRider,
+    /// Software-driven: flickering campfire embers across 4 zones.
+    Fire,
+    /// Software-driven: smooth multi-color gradient wave across 4 zones.
+    GradientWave,
+    /// Software-driven: samples screen colors onto the 4 zones.
+    Ambilight,
 }
 
 impl LightingEffect {
-    pub const ALL: [Self; 7] = [
+    pub const HARDWARE_ALL: [Self; 7] = [
         Self::Static,
         Self::Breathing,
         Self::Wave,
@@ -209,6 +223,47 @@ impl LightingEffect {
         Self::Meteor,
         Self::Ripple,
     ];
+
+    pub const SMART_ALL: [Self; 7] = [
+        Self::ThermalReactive,
+        Self::AudioVisualizer,
+        Self::ModeSync,
+        Self::KnightRider,
+        Self::Fire,
+        Self::GradientWave,
+        Self::Ambilight,
+    ];
+
+    pub const ALL: [Self; 14] = [
+        Self::Static,
+        Self::Breathing,
+        Self::Wave,
+        Self::Neon,
+        Self::Zoom,
+        Self::Meteor,
+        Self::Ripple,
+        Self::ThermalReactive,
+        Self::AudioVisualizer,
+        Self::ModeSync,
+        Self::KnightRider,
+        Self::Fire,
+        Self::GradientWave,
+        Self::Ambilight,
+    ];
+
+    /// Returns `true` when the effect is animated in real time by the Rust daemon via `SetGamingRgbKb`.
+    pub fn is_software_driven(self) -> bool {
+        matches!(
+            self,
+            Self::ThermalReactive
+                | Self::AudioVisualizer
+                | Self::ModeSync
+                | Self::KnightRider
+                | Self::Fire
+                | Self::GradientWave
+                | Self::Ambilight
+        )
+    }
 
     /// Protocol string sent in `LIGHTING` `Parameter.effect`.
     pub fn as_protocol_str(self) -> &'static str {
@@ -220,6 +275,32 @@ impl LightingEffect {
             Self::Zoom => "ZOOM",
             Self::Meteor => "METEOR",
             Self::Ripple => "RIPPLE",
+            Self::ThermalReactive => "THERMAL_REACTIVE",
+            Self::AudioVisualizer => "AUDIO_VISUALIZER",
+            Self::ModeSync => "MODE_SYNC",
+            Self::KnightRider => "KNIGHT_RIDER",
+            Self::Fire => "FIRE",
+            Self::GradientWave => "GRADIENT_WAVE",
+            Self::Ambilight => "AMBILIGHT",
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Static => "Static",
+            Self::Breathing => "Breathing",
+            Self::Wave => "Wave",
+            Self::Neon => "Neon",
+            Self::Zoom => "Zoom",
+            Self::Meteor => "Meteor",
+            Self::Ripple => "Ripple",
+            Self::ThermalReactive => "Thermal Reactive",
+            Self::AudioVisualizer => "Audio Visualizer",
+            Self::ModeSync => "Mode Sync",
+            Self::KnightRider => "Knight Rider",
+            Self::Fire => "Fire",
+            Self::GradientWave => "Gradient Wave",
+            Self::Ambilight => "Ambilight",
         }
     }
 }

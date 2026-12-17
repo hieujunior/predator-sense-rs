@@ -67,6 +67,25 @@ impl LiveWindowsBackend {
         Ok(((out >> 8) & 3) != 0)
     }
 
+    /// Fast per-zone update for software-driven RGB effects (`SetGamingRgbKb` only for changed zones).
+    pub fn set_rgb_zones_fast(
+        &self,
+        prev: Option<[RgbColor; 4]>,
+        next: [RgbColor; 4],
+    ) -> Result<(), ServiceError> {
+        for (idx, zone) in next.iter().enumerate() {
+            if let Some(p) = prev {
+                if p[idx] == *zone {
+                    continue;
+                }
+            }
+            let mask = 1u8 << idx;
+            let packed = pack_rgb_kb_zone(mask, zone.r, zone.g, zone.b);
+            exec_acer_gaming_method(methods::SET_GAMING_RGB_KB, packed)?;
+        }
+        Ok(())
+    }
+
     /// Reads current hardware state from WMI so `predator-ui` can sync without overwriting.
     pub fn read_state_snapshot(&self) -> Result<StateSnapshot, ServiceError> {
         let performance_mode = self.get_performance_mode()?;
@@ -168,6 +187,8 @@ fn effect_to_kb_mode(effect: LightingEffect) -> u8 {
         LightingEffect::Zoom => 6,
         LightingEffect::Meteor => 7,
         LightingEffect::Ripple => 8,
+        // All software-driven effects keep EC in Static (1) and animate via SetGamingRgbKb
+        _ => 1,
     }
 }
 

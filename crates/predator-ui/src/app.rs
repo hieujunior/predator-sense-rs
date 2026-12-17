@@ -450,17 +450,58 @@ impl PredatorApp {
     fn render_lighting_tab(&mut self, ui: &mut egui::Ui, state: &mut SharedState) {
         ui.heading("Helios 4-Zone Keyboard RGB");
         let mut changed = false;
-        ui.horizontal(|ui| {
-            for eff in LightingEffect::ALL {
+
+        ui.label(egui::RichText::new("Hardware EC Effects").strong());
+        ui.horizontal_wrapped(|ui| {
+            for eff in LightingEffect::HARDWARE_ALL {
                 changed |= ui
                     .selectable_value(
                         &mut state.draft.lighting.effect,
                         eff,
-                        eff.as_protocol_str(),
+                        eff.display_name(),
                     )
                     .changed();
             }
         });
+
+        ui.add_space(4.0);
+        ui.label(egui::RichText::new("Smart & Reactive Effects (Daemon-Driven)").strong());
+        ui.horizontal_wrapped(|ui| {
+            for eff in LightingEffect::SMART_ALL {
+                changed |= ui
+                    .selectable_value(
+                        &mut state.draft.lighting.effect,
+                        eff,
+                        eff.display_name(),
+                    )
+                    .changed();
+            }
+        });
+
+        let hint = match state.draft.lighting.effect {
+            LightingEffect::ThermalReactive => {
+                "Zones 1-2 follow CPU temp, Zones 3-4 follow GPU temp (Green -> Yellow -> Orange -> Red)."
+            }
+            LightingEffect::AudioVisualizer => {
+                "4 zones pulse in real time with Windows audio output (WASAPI peak meter)."
+            }
+            LightingEffect::ModeSync => {
+                "Automatically matches keyboard color to active Performance Mode (Quiet/Default/Extreme/Turbo)."
+            }
+            LightingEffect::KnightRider => {
+                "Scanning light pulse bouncing across the 4 zones using Zone 1 color."
+            }
+            LightingEffect::Fire => "Warm flickering campfire embers across all 4 zones.",
+            LightingEffect::GradientWave => {
+                "Smooth shifting wave cycling through your 4 zone colors below."
+            }
+            LightingEffect::Ambilight => {
+                "Samples primary monitor colors in real time onto the 4 keyboard zones."
+            }
+            _ => "Hardware EC effect — select brightness, speed, and zone colors below.",
+        };
+        ui.small(hint);
+        ui.add_space(4.0);
         changed |= ui
             .add(
                 egui::Slider::new(&mut state.draft.lighting.brightness, 0..=5)

@@ -6,6 +6,7 @@
 pub mod hid_rgb;
 pub mod live_windows;
 pub mod nvapi;
+pub mod rgb_effects;
 pub mod system_settings;
 pub mod tcp_server;
 pub mod wmi_acer;
