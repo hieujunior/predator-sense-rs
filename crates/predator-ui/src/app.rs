@@ -115,30 +115,17 @@ impl SharedState {
 
     fn handle_telemetry(&mut self, sample: HardwareTelemetry) {
         self.telemetry = sample;
+        // Fan Curve hardware writes are handled exclusively by `--daemon` (`set_fan_control` only,
+        // without re-applying lighting) so the keyboard never flashes while the GUI is open.
         if self.draft.fan_control.mode == FanMode::Custom && self.draft.fan_control.use_curve {
-            let target_cpu = interpolate_fan_curve(
+            self.draft.fan_control.cpu_duty_percent = interpolate_fan_curve(
                 &self.draft.fan_control.cpu_curve,
                 self.telemetry.cpu_temp_c,
             );
-            let target_gpu = interpolate_fan_curve(
+            self.draft.fan_control.gpu_duty_percent = interpolate_fan_curve(
                 &self.draft.fan_control.gpu_curve,
                 self.telemetry.gpu_temp_c,
             );
-            let cpu_diff = self
-                .last_curve_cpu_duty
-                .map(|p| p.abs_diff(target_cpu) >= 2)
-                .unwrap_or(true);
-            let gpu_diff = self
-                .last_curve_gpu_duty
-                .map(|p| p.abs_diff(target_gpu) >= 2)
-                .unwrap_or(true);
-            if cpu_diff || gpu_diff {
-                self.draft.fan_control.cpu_duty_percent = target_cpu;
-                self.draft.fan_control.gpu_duty_percent = target_gpu;
-                self.last_curve_cpu_duty = Some(target_cpu);
-                self.last_curve_gpu_duty = Some(target_gpu);
-                self.apply_draft();
-            }
         }
     }
 }
