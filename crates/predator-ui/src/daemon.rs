@@ -257,6 +257,9 @@ pub fn run_daemon() {
                 ApgeHardwareEvent::TurboKey => match mode_switch_key {
                     ModeSwitchKey::CycleModes => {
                         snap.performance_mode = snap.performance_mode.next_cycled();
+                        snap.fan_control.sync_custom_curve_for_mode(snap.performance_mode);
+                        last_curve_cpu = None;
+                        last_curve_gpu = None;
                         let _ = daemon.apply_snapshot(snap.clone());
                         save_state(&config_path, &snap, mode_switch_key);
                         last_cfg_mtime = std::fs::metadata(&config_path)
@@ -271,6 +274,9 @@ pub fn run_daemon() {
                             pre_turbo_mode = snap.performance_mode;
                             snap.performance_mode = PerformanceMode::Turbo;
                         }
+                        snap.fan_control.sync_custom_curve_for_mode(snap.performance_mode);
+                        last_curve_cpu = None;
+                        last_curve_gpu = None;
                         let _ = daemon.apply_snapshot(snap.clone());
                         save_state(&config_path, &snap, mode_switch_key);
                         last_cfg_mtime = std::fs::metadata(&config_path)
@@ -404,23 +410,35 @@ pub fn run_daemon() {
             } else if ev.id.0 == ids.mode_quiet {
                 snap.performance_mode = PerformanceMode::Quiet;
                 pre_turbo_mode = PerformanceMode::Quiet;
+                snap.fan_control.sync_custom_curve_for_mode(snap.performance_mode);
+                last_curve_cpu = None;
+                last_curve_gpu = None;
                 let _ = daemon.apply_snapshot(snap.clone());
                 save_state(&config_path, &snap, mode_switch_key);
                 show_mode_osd(snap.performance_mode);
             } else if ev.id.0 == ids.mode_default {
                 snap.performance_mode = PerformanceMode::Default;
                 pre_turbo_mode = PerformanceMode::Default;
+                snap.fan_control.sync_custom_curve_for_mode(snap.performance_mode);
+                last_curve_cpu = None;
+                last_curve_gpu = None;
                 let _ = daemon.apply_snapshot(snap.clone());
                 save_state(&config_path, &snap, mode_switch_key);
                 show_mode_osd(snap.performance_mode);
             } else if ev.id.0 == ids.mode_extreme {
                 snap.performance_mode = PerformanceMode::Extreme;
                 pre_turbo_mode = PerformanceMode::Extreme;
+                snap.fan_control.sync_custom_curve_for_mode(snap.performance_mode);
+                last_curve_cpu = None;
+                last_curve_gpu = None;
                 let _ = daemon.apply_snapshot(snap.clone());
                 save_state(&config_path, &snap, mode_switch_key);
                 show_mode_osd(snap.performance_mode);
             } else if ev.id.0 == ids.mode_turbo {
                 snap.performance_mode = PerformanceMode::Turbo;
+                snap.fan_control.sync_custom_curve_for_mode(snap.performance_mode);
+                last_curve_cpu = None;
+                last_curve_gpu = None;
                 let _ = daemon.apply_snapshot(snap.clone());
                 save_state(&config_path, &snap, mode_switch_key);
                 show_mode_osd(snap.performance_mode);

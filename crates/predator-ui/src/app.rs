@@ -288,6 +288,12 @@ impl PredatorApp {
             }
         });
         if mode_changed {
+            state
+                .draft
+                .fan_control
+                .sync_custom_curve_for_mode(state.draft.performance_mode);
+            state.last_curve_cpu_duty = None;
+            state.last_curve_gpu_duty = None;
             state.apply_draft();
         }
 
@@ -376,14 +382,15 @@ impl PredatorApp {
     fn render_fans_tab(&mut self, ui: &mut egui::Ui, state: &mut SharedState) {
         ui.heading("Fan Control");
         let mut changed = false;
+        let mut fan_mode_or_curve_toggled = false;
         ui.horizontal(|ui| {
-            changed |= ui
+            fan_mode_or_curve_toggled |= ui
                 .selectable_value(&mut state.draft.fan_control.mode, FanMode::Auto, "Auto (0)")
                 .changed();
-            changed |= ui
+            fan_mode_or_curve_toggled |= ui
                 .selectable_value(&mut state.draft.fan_control.mode, FanMode::Max, "Max (1)")
                 .changed();
-            changed |= ui
+            fan_mode_or_curve_toggled |= ui
                 .selectable_value(
                     &mut state.draft.fan_control.mode,
                     FanMode::Custom,
@@ -391,13 +398,24 @@ impl PredatorApp {
                 )
                 .changed();
         });
+        changed |= fan_mode_or_curve_toggled;
         if state.draft.fan_control.mode == FanMode::Custom {
-            changed |= ui
+            let curve_toggled = ui
                 .checkbox(
                     &mut state.draft.fan_control.use_curve,
-                    "Use Temperature Curve (auto-adjusts every 2s)",
+                    "Use Temperature Curve (auto: Extreme=Daily, Turbo=Try-hard)",
                 )
                 .changed();
+            fan_mode_or_curve_toggled |= curve_toggled;
+            changed |= curve_toggled;
+            if fan_mode_or_curve_toggled {
+                state
+                    .draft
+                    .fan_control
+                    .sync_custom_curve_for_mode(state.draft.performance_mode);
+                state.last_curve_cpu_duty = None;
+                state.last_curve_gpu_duty = None;
+            }
 
             if state.draft.fan_control.use_curve {
                 ui.separator();

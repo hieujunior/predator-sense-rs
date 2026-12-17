@@ -123,18 +123,69 @@ impl Default for FanControlState {
             use_curve: false,
             cpu_duty_percent: 40,
             gpu_duty_percent: 40,
-            cpu_curve: vec![
-                FanCurvePoint { temp_c: 40, duty_percent: 25 },
-                FanCurvePoint { temp_c: 60, duty_percent: 50 },
-                FanCurvePoint { temp_c: 80, duty_percent: 80 },
-                FanCurvePoint { temp_c: 95, duty_percent: 100 },
-            ],
-            gpu_curve: vec![
-                FanCurvePoint { temp_c: 40, duty_percent: 25 },
-                FanCurvePoint { temp_c: 60, duty_percent: 50 },
-                FanCurvePoint { temp_c: 80, duty_percent: 85 },
-                FanCurvePoint { temp_c: 90, duty_percent: 100 },
-            ],
+            cpu_curve: Self::daily_cpu_curve(),
+            gpu_curve: Self::daily_gpu_curve(),
+        }
+    }
+}
+
+impl FanControlState {
+    /// Daily balanced curve (quiet for coding/IDA, cool for gaming — used on Extreme/Default/Quiet).
+    pub fn daily_cpu_curve() -> Vec<FanCurvePoint> {
+        vec![
+            FanCurvePoint { temp_c: 45, duty_percent: 20 },
+            FanCurvePoint { temp_c: 65, duty_percent: 45 },
+            FanCurvePoint { temp_c: 78, duty_percent: 75 },
+            FanCurvePoint { temp_c: 88, duty_percent: 100 },
+        ]
+    }
+
+    pub fn daily_gpu_curve() -> Vec<FanCurvePoint> {
+        vec![
+            FanCurvePoint { temp_c: 45, duty_percent: 20 },
+            FanCurvePoint { temp_c: 60, duty_percent: 45 },
+            FanCurvePoint { temp_c: 72, duty_percent: 75 },
+            FanCurvePoint { temp_c: 82, duty_percent: 100 },
+        ]
+    }
+
+    /// Try-hard / Max FPS curve (aggressive cooling for sustained Turbo gaming).
+    pub fn tryhard_cpu_curve() -> Vec<FanCurvePoint> {
+        vec![
+            FanCurvePoint { temp_c: 45, duty_percent: 30 },
+            FanCurvePoint { temp_c: 60, duty_percent: 55 },
+            FanCurvePoint { temp_c: 72, duty_percent: 85 },
+            FanCurvePoint { temp_c: 82, duty_percent: 100 },
+        ]
+    }
+
+    pub fn tryhard_gpu_curve() -> Vec<FanCurvePoint> {
+        vec![
+            FanCurvePoint { temp_c: 45, duty_percent: 30 },
+            FanCurvePoint { temp_c: 58, duty_percent: 55 },
+            FanCurvePoint { temp_c: 68, duty_percent: 85 },
+            FanCurvePoint { temp_c: 78, duty_percent: 100 },
+        ]
+    }
+
+    /// When `mode == Custom` and `use_curve == true`, selects the Daily curve for `Extreme`
+    /// (and `Default`/`Quiet`/`Eco`) or the Try-hard curve for `Turbo`. Leaves `Auto`/`Max` untouched.
+    pub fn sync_custom_curve_for_mode(&mut self, perf: PerformanceMode) {
+        if self.mode != FanMode::Custom || !self.use_curve {
+            return;
+        }
+        match perf {
+            PerformanceMode::Turbo => {
+                self.cpu_curve = Self::tryhard_cpu_curve();
+                self.gpu_curve = Self::tryhard_gpu_curve();
+            }
+            PerformanceMode::Extreme
+            | PerformanceMode::Default
+            | PerformanceMode::Quiet
+            | PerformanceMode::Eco => {
+                self.cpu_curve = Self::daily_cpu_curve();
+                self.gpu_curve = Self::daily_gpu_curve();
+            }
         }
     }
 }
@@ -547,5 +598,25 @@ mod tests {
         assert_eq!(interpolate_fan_curve(&curve, 50.0), 35);
         assert_eq!(interpolate_fan_curve(&curve, 85.0), 90);
         assert_eq!(interpolate_fan_curve(&curve, 100.0), 100);
+    }
+
+    #[test]
+    fn custom_curve_syncs_for_extreme_and_turbo_only_when_custom_curve_enabled() {
+        let mut fc = FanControlState {
+            mode: FanMode::Auto,
+            use_curve: true,
+            ..Default::default()
+        };
+        fc.sync_custom_curve_for_mode(PerformanceMode::Turbo);
+        assert_eq!(fc.cpu_curve, FanControlState::daily_cpu_curve()); // untouched in Auto
+
+        fc.mode = FanMode::Custom;
+        fc.sync_custom_curve_for_mode(PerformanceMode::Turbo);
+        assert_eq!(fc.cpu_curve, FanControlState::tryhard_cpu_curve());
+        assert_eq!(fc.gpu_curve, FanControlState::tryhard_gpu_curve());
+
+        fc.sync_custom_curve_for_mode(PerformanceMode::Extreme);
+        assert_eq!(fc.cpu_curve, FanControlState::daily_cpu_curve());
+        assert_eq!(fc.gpu_curve, FanControlState::daily_gpu_curve());
     }
 }
