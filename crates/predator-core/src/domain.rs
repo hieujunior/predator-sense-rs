@@ -222,6 +222,81 @@ pub fn interpolate_fan_curve(points: &[FanCurvePoint], temp_c: f32) -> u8 {
     last.duty_percent.min(100)
 }
 
+/// Asymmetric EMA + hysteresis fan controller that prevents rapid fan hunting and RGB flicker.
+#[derive(Debug, Clone, Default)]
+pub struct ThermalFanSmoother {
+    smoothed_temp_c: Option<f32>,
+    current_duty: Option<u8>,
+    cooldown_secs: f32,
+}
+
+impl ThermalFanSmoother {
+    /// Clears the held fan duty (e.g. after a mode or curve change) while keeping EMA temperature.
+    pub fn reset_duty(&mut self) {
+        self.current_duty = None;
+        self.cooldown_secs = 0.0;
+    }
+
+    /// Updates smoothed temperature and returns `(smoothed_temp_c, target_duty_percent)`.
+    pub fn update(&mut self, curve: &[FanCurvePoint], raw_temp_c: f32, elapsed_secs: f32) -> (f32, u8) {
+        let ema = match self.smoothed_temp_c {
+            None => raw_temp_c,
+            Some(prev) => {
+                // Fast reaction when heating up, slower decay on brief 1-2s CPU dips.
+                let alpha = if raw_temp_c >= prev { 0.45 } else { 0.15 };
+                prev + alpha * (raw_temp_c - prev)
+            }
+        };
+        self.smoothed_temp_c = Some(ema);
+
+        let desired = interpolate_fan_curve(curve, ema);
+        let next_duty = match self.current_duty {
+            None => {
+                self.cooldown_secs = 0.0;
+                desired
+            }
+            Some(cur) if desired > cur => {
+                if desired - cur >= 4 || (desired >= 95 && cur < 95) {
+                    self.cooldown_secs = 0.0;
+                    desired
+                } else {
+                    cur
+                }
+            }
+            Some(cur) if desired < cur => {
+                self.cooldown_secs += elapsed_secs.max(0.0);
+                // Hold high fan speed for at least 6s, then step down gradually (max 5% per step).
+                if cur - desired >= 5 && self.cooldown_secs >= 6.0 {
+                    let step = (cur - desired).min(5);
+                    self.cooldown_secs = 4.0;
+                    cur - step
+                } else {
+                    cur
+                }
+            }
+            Some(cur) => {
+                self.cooldown_secs = 0.0;
+                cur
+            }
+        };
+        self.current_duty = Some(next_duty);
+        (ema, next_duty)
+    }
+
+    /// Updates only the smoothed temperature (used when Custom fan curve is disabled).
+    pub fn update_temp_only(&mut self, raw_temp_c: f32) -> f32 {
+        let ema = match self.smoothed_temp_c {
+            None => raw_temp_c,
+            Some(prev) => {
+                let alpha = if raw_temp_c >= prev { 0.45 } else { 0.15 };
+                prev + alpha * (raw_temp_c - prev)
+            }
+        };
+        self.smoothed_temp_c = Some(ema);
+        ema
+    }
+}
+
 /// RGB color triplet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct RgbColor {
@@ -618,5 +693,25 @@ mod tests {
         fc.sync_custom_curve_for_mode(PerformanceMode::Extreme);
         assert_eq!(fc.cpu_curve, FanControlState::daily_cpu_curve());
         assert_eq!(fc.gpu_curve, FanControlState::daily_gpu_curve());
+    }
+
+    #[test]
+    fn thermal_fan_smoother_holds_before_ramping_down() {
+        let curve = FanControlState::daily_cpu_curve();
+        let mut s = ThermalFanSmoother::default();
+        let (_, d0) = s.update(&curve, 85.0, 2.0);
+        assert_eq!(d0, 93);
+
+        // Brief dip to 60C should not immediately drop fan speed.
+        let (t1, d1) = s.update(&curve, 60.0, 2.0);
+        assert!(t1 > 75.0);
+        assert_eq!(d1, 93);
+
+        // After sustained cool temps >= 6s, fan steps down gradually (at most 5% per step).
+        for _ in 0..4 {
+            let _ = s.update(&curve, 50.0, 2.0);
+        }
+        let (_, d_cool) = s.update(&curve, 50.0, 2.0);
+        assert!((65..93).contains(&d_cool));
     }
 }

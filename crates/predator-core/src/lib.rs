@@ -12,6 +12,7 @@ pub use config::profile_pool::{ProfilePoolConfig, ScenarioEntry, ScenarioStore};
 pub use domain::{
     interpolate_fan_curve, AppPreloadConfig, BluelightMode, FanControlState, FanCurvePoint,
     FanMode, GameSyncProfile, GpuMuxMode, HardwareTelemetry, LightingConfig, LightingEffect,
-    ModeSwitchKey, PerformanceMode, RgbColor, ScenarioProfile, SystemToggles, TrueHarmonyMode,
+    ModeSwitchKey, PerformanceMode, RgbColor, ScenarioProfile, SystemToggles, ThermalFanSmoother,
+    TrueHarmonyMode,
 };
 pub use game_sync::{match_scenario_for_process, GAME_SYNC_POLL_INTERVAL_MS};

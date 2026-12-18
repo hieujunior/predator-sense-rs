@@ -6,8 +6,8 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 
 use predator_core::{
-    interpolate_fan_curve, FanMode, LightingEffect, ModeSwitchKey, PerformanceMode,
-    PersistedConfig, RgbColor,
+    FanMode, LightingEffect, ModeSwitchKey, PerformanceMode, PersistedConfig, RgbColor,
+    ThermalFanSmoother,
 };
 use predator_service::rgb_effects::{
     audio_visualizer_zones, fire_zones, gradient_wave_zones, knight_rider_zones, mode_sync_zones,
@@ -214,8 +214,11 @@ pub fn run_daemon() {
         }
     });
 
-    let mut last_curve_cpu: Option<u8> = None;
-    let mut last_curve_gpu: Option<u8> = None;
+    let mut cpu_smoother = ThermalFanSmoother::default();
+    let mut gpu_smoother = ThermalFanSmoother::default();
+    let mut last_applied_cpu_duty: Option<u8> = None;
+    let mut last_applied_gpu_duty: Option<u8> = None;
+    let mut last_telem_at = Instant::now();
     let mut kb_dimmed_by_idle = false;
     let mut last_predator_key_at: Option<Instant> = None;
     let mut last_cpu_temp_c: f32 = 50.0;
@@ -246,8 +249,10 @@ pub fn run_daemon() {
                         if snap.performance_mode != PerformanceMode::Turbo {
                             pre_turbo_mode = snap.performance_mode;
                         }
-                        last_curve_cpu = None;
-                        last_curve_gpu = None;
+                        cpu_smoother.reset_duty();
+                        gpu_smoother.reset_duty();
+                        last_applied_cpu_duty = None;
+                        last_applied_gpu_duty = None;
                         prev_soft_zones = None;
                         if effect_changed && snap.lighting.effect.is_software_driven() {
                             let _ = LiveWindowsBackend::new().set_lighting(&snap.lighting);
@@ -263,8 +268,10 @@ pub fn run_daemon() {
                     ModeSwitchKey::CycleModes => {
                         snap.performance_mode = snap.performance_mode.next_cycled();
                         snap.fan_control.sync_custom_curve_for_mode(snap.performance_mode);
-                        last_curve_cpu = None;
-                        last_curve_gpu = None;
+                        cpu_smoother.reset_duty();
+                        gpu_smoother.reset_duty();
+                        last_applied_cpu_duty = None;
+                        last_applied_gpu_duty = None;
                         let _ = daemon.apply_snapshot(snap.clone());
                         save_state(&config_path, &snap, mode_switch_key);
                         last_cfg_mtime = std::fs::metadata(&config_path)
@@ -280,8 +287,10 @@ pub fn run_daemon() {
                             snap.performance_mode = PerformanceMode::Turbo;
                         }
                         snap.fan_control.sync_custom_curve_for_mode(snap.performance_mode);
-                        last_curve_cpu = None;
-                        last_curve_gpu = None;
+                        cpu_smoother.reset_duty();
+                        gpu_smoother.reset_duty();
+                        last_applied_cpu_duty = None;
+                        last_applied_gpu_duty = None;
                         let _ = daemon.apply_snapshot(snap.clone());
                         save_state(&config_path, &snap, mode_switch_key);
                         last_cfg_mtime = std::fs::metadata(&config_path)
@@ -306,26 +315,33 @@ pub fn run_daemon() {
         }
 
         while let Ok(sample) = telem_rx.try_recv() {
-            last_cpu_temp_c = sample.cpu_temp_c;
-            last_gpu_temp_c = sample.gpu_temp_c;
+            let elapsed_secs = last_telem_at.elapsed().as_secs_f32().clamp(0.2, 10.0);
+            last_telem_at = Instant::now();
             if snap.fan_control.mode == FanMode::Custom && snap.fan_control.use_curve {
-                let target_cpu =
-                    interpolate_fan_curve(&snap.fan_control.cpu_curve, sample.cpu_temp_c);
-                let target_gpu =
-                    interpolate_fan_curve(&snap.fan_control.gpu_curve, sample.gpu_temp_c);
-                let cpu_diff = last_curve_cpu
-                    .map(|p| p.abs_diff(target_cpu) >= 2)
-                    .unwrap_or(true);
-                let gpu_diff = last_curve_gpu
-                    .map(|p| p.abs_diff(target_gpu) >= 2)
-                    .unwrap_or(true);
-                if cpu_diff || gpu_diff {
+                let (smooth_cpu, target_cpu) = cpu_smoother.update(
+                    &snap.fan_control.cpu_curve,
+                    sample.cpu_temp_c,
+                    elapsed_secs,
+                );
+                let (smooth_gpu, target_gpu) = gpu_smoother.update(
+                    &snap.fan_control.gpu_curve,
+                    sample.gpu_temp_c,
+                    elapsed_secs,
+                );
+                last_cpu_temp_c = smooth_cpu;
+                last_gpu_temp_c = smooth_gpu;
+                if last_applied_cpu_duty != Some(target_cpu)
+                    || last_applied_gpu_duty != Some(target_gpu)
+                {
                     snap.fan_control.cpu_duty_percent = target_cpu;
                     snap.fan_control.gpu_duty_percent = target_gpu;
-                    last_curve_cpu = Some(target_cpu);
-                    last_curve_gpu = Some(target_gpu);
+                    last_applied_cpu_duty = Some(target_cpu);
+                    last_applied_gpu_duty = Some(target_gpu);
                     let _ = LiveWindowsBackend::new().set_fan_control(&snap.fan_control);
                 }
+            } else {
+                last_cpu_temp_c = cpu_smoother.update_temp_only(sample.cpu_temp_c);
+                last_gpu_temp_c = gpu_smoother.update_temp_only(sample.gpu_temp_c);
             }
         }
 
@@ -429,8 +445,10 @@ pub fn run_daemon() {
                 snap.performance_mode = PerformanceMode::Quiet;
                 pre_turbo_mode = PerformanceMode::Quiet;
                 snap.fan_control.sync_custom_curve_for_mode(snap.performance_mode);
-                last_curve_cpu = None;
-                last_curve_gpu = None;
+                cpu_smoother.reset_duty();
+                gpu_smoother.reset_duty();
+                last_applied_cpu_duty = None;
+                last_applied_gpu_duty = None;
                 let _ = daemon.apply_snapshot(snap.clone());
                 save_state(&config_path, &snap, mode_switch_key);
                 show_mode_osd(snap.performance_mode);
@@ -438,8 +456,10 @@ pub fn run_daemon() {
                 snap.performance_mode = PerformanceMode::Default;
                 pre_turbo_mode = PerformanceMode::Default;
                 snap.fan_control.sync_custom_curve_for_mode(snap.performance_mode);
-                last_curve_cpu = None;
-                last_curve_gpu = None;
+                cpu_smoother.reset_duty();
+                gpu_smoother.reset_duty();
+                last_applied_cpu_duty = None;
+                last_applied_gpu_duty = None;
                 let _ = daemon.apply_snapshot(snap.clone());
                 save_state(&config_path, &snap, mode_switch_key);
                 show_mode_osd(snap.performance_mode);
@@ -447,16 +467,20 @@ pub fn run_daemon() {
                 snap.performance_mode = PerformanceMode::Extreme;
                 pre_turbo_mode = PerformanceMode::Extreme;
                 snap.fan_control.sync_custom_curve_for_mode(snap.performance_mode);
-                last_curve_cpu = None;
-                last_curve_gpu = None;
+                cpu_smoother.reset_duty();
+                gpu_smoother.reset_duty();
+                last_applied_cpu_duty = None;
+                last_applied_gpu_duty = None;
                 let _ = daemon.apply_snapshot(snap.clone());
                 save_state(&config_path, &snap, mode_switch_key);
                 show_mode_osd(snap.performance_mode);
             } else if ev.id.0 == ids.mode_turbo {
                 snap.performance_mode = PerformanceMode::Turbo;
                 snap.fan_control.sync_custom_curve_for_mode(snap.performance_mode);
-                last_curve_cpu = None;
-                last_curve_gpu = None;
+                cpu_smoother.reset_duty();
+                gpu_smoother.reset_duty();
+                last_applied_cpu_duty = None;
+                last_applied_gpu_duty = None;
                 let _ = daemon.apply_snapshot(snap.clone());
                 save_state(&config_path, &snap, mode_switch_key);
                 show_mode_osd(snap.performance_mode);
